@@ -72,12 +72,36 @@ void rescaleTlweFromTorus(Tlwe& output, const Tlwe& input) {
     }
 }
 
+// Mean-compensated modulus switching.
+// variance (1 + n*Var(s))/12
+bool gModSwitchMeanCompensation = KEY_MEAN_TIMES2 != 0;
+
 void rescaleTlweToNewMod(ScaledTlwe& output, const Tlwe& input) {
     const auto newMod = output.mod;
-    output.b = static_cast<int32_t>(modSwitchFromTorusGeneral(input.b, newMod, LWE_Q));
-    for (auto i = 0; i < input.n; i++) {
-        output.a[i] = static_cast<int32_t>(modSwitchFromTorusGeneral(input.a[i], newMod, LWE_Q));
+    if (!gModSwitchMeanCompensation || KEY_MEAN_TIMES2 == 0 || LWE_Q < newMod || LWE_Q % newMod != 0) {
+        output.b = static_cast<int32_t>(modSwitchFromTorusGeneral(input.b, newMod, LWE_Q));
+        for (auto i = 0; i < input.n; i++) {
+            output.a[i] = static_cast<int32_t>(modSwitchFromTorusGeneral(input.a[i], newMod, LWE_Q));
+        }
+        return;
     }
+    const int64_t scale = LWE_Q / newMod;
+    int64_t sumD = 0; // sum_i (a~_i * scale - a_i), exact, scale (2^-32 torus) units; |sumD| <= n*scale/2
+    for (auto i = 0; i < input.n; i++) {
+        const auto a = static_cast<int64_t>(input.a[i]);
+        int64_t r = (a + scale / 2) / scale;
+        if ((a + scale / 2) % scale < 0) r--;
+        sumD += r * scale - a;
+        output.a[i] = static_cast<int32_t>(longModP(r, newMod));
+    }
+    // b~ = floor((b + mu*sumD)/scale + 1/2) with mu = KEY_MEAN_TIMES2/2, all in half units to stay exact.
+    const int64_t num = 2 * static_cast<int64_t>(input.b) + KEY_MEAN_TIMES2 * sumD + scale;
+    const int64_t den = 2 * scale;
+    int64_t bt = num / den;
+    if (num % den < 0) {
+        bt--;
+    } // floor division
+    output.b = static_cast<int32_t>(longModP(bt, newMod));
 }
 
 void addTlwe(Tlwe& output, const Tlwe& input1, const Tlwe& input2) {

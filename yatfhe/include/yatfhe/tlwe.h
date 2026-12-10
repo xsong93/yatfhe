@@ -48,6 +48,14 @@ void genTlweKey(TlweKey& key);
 
 void rescaleTlweFromTorus(Tlwe& output, const Tlwe& input);
 
+// Default: on. KEY_MEAN_TIMES2 = 2*E[s_i] from the key distribution
+// uniform binary: 1, ternary: 0 which makes compensation a no-op
+#ifdef TERNRY
+#define KEY_MEAN_TIMES2 0
+#else
+#define KEY_MEAN_TIMES2 1
+#endif
+extern bool gModSwitchMeanCompensation;
 void rescaleTlweToNewMod(ScaledTlwe& output, const Tlwe& input);
 
 void symEncTlwe(Tlwe& tlweSample, Torus message, const TlweKey& key);
