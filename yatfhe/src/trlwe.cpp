@@ -83,20 +83,21 @@ namespace {
         }
     }
 
-    void compressFreshTrlwe(CompressedTrlwe& output, Trlwe& trlwe, const TrlweKey& key) {
-        const auto seed = drawChaCha20Seed();
-        expandTrlweMask(trlwe, seed);
-        symEncTrlwe(trlwe, key);
-        output.b = std::move(trlwe.b);
-        output.seed = seed;
-        output.N = trlwe.N;
-        output.k = trlwe.k;
-    }
-
     void symEncTrlweNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey& key) {
         applyNttForAB(trlweDft, trlwe);
         calModularInnerProductNtt(trlweDft.b, trlweDft.a, key.sDft);
         applyIntt(trlwe.b, trlweDft.b);
+    }
+
+    void compressFreshTrlwe(CompressedTrlwe& output, Trlwe& trlwe, const TrlweKey& key) {
+        const auto seed = drawChaCha20Seed();
+        expandTrlweMask(trlwe, seed);
+        TrlweDft trlweDft(trlwe.k, trlwe.N);
+        symEncTrlweNtt(trlwe, trlweDft, key);
+        output.b = std::move(trlwe.b);
+        output.seed = seed;
+        output.N = trlwe.N;
+        output.k = trlwe.k;
     }
 
     void symEncTrlweNttSimple(TrlweDft& trlweDft, const TrlweKey& key) {
