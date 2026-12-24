@@ -2,7 +2,10 @@
 // Created by Xintong Song on 2026/7/7.
 //
 #include "yatfhe/csprng.h"
+#include <cerrno>
+#include <fstream>
 #include <random>
+#include <stdexcept>
 
 #if defined(__linux__)
 #include <sys/random.h>
@@ -69,6 +72,40 @@ ChaCha20Rng::ChaCha20Rng() {
     state_[12] = 0;                    // 64-bit block counter
     state_[13] = 0;
     fillFromOsEntropy(&state_[14], 2); // 64-bit nonce
+}
+
+ChaCha20Seed drawChaCha20Seed() {
+    ChaCha20Seed seed{};
+#if defined(__linux__)
+    size_t filled = 0;
+    while (filled < seed.size()) {
+        const auto n = getrandom(seed.data() + filled, seed.size() - filled, 0);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            throw std::runtime_error("Failed to draw ChaCha20 seed");
+        }
+        filled += static_cast<size_t>(n);
+    }
+#else
+    std::ifstream entropy("/dev/urandom", std::ios::binary);
+    if (!entropy.read(reinterpret_cast<char*>(seed.data()), seed.size())) {
+        throw std::runtime_error("Failed to draw ChaCha20 seed");
+    }
+#endif
+    return seed;
+}
+
+ChaCha20Rng::ChaCha20Rng(const ChaCha20Seed& seed) {
+    for (size_t i = 0; i < 4; ++i) {
+        state_[i] = kChaChaConstants[i];
+    }
+    for (size_t i = 0; i < 8; ++i) {
+        for (size_t j = 0; j < 4; ++j) {
+            state_[4 + i] |= static_cast<uint32_t>(seed[4 * i + j]) << (8 * j);
+        }
+    }
 }
 
 void ChaCha20Rng::refill() {

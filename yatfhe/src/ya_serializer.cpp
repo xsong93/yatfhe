@@ -3,6 +3,7 @@
 //
 
 #include "yautil/ya_serializer.h"
+#include <utility>
 
 namespace {
     std::ofstream openForWrite(const std::string& filename) {
@@ -70,6 +71,45 @@ void deserialize(Trlwe& t, std::istream& is) {
     readPOD(is, a_size);
     t.a.resize(a_size);
     for (auto& poly : t.a) deserialize(poly, is);
+}
+
+void serialize(const CompressedTrlwe& t, std::ostream& os) {
+    writePOD(os, t.k);
+    writePOD(os, t.N);
+    os.write(reinterpret_cast<const char*>(t.seed.data()), t.seed.size());
+    os.write(reinterpret_cast<const char*>(t.b.coeffs.data()), t.N * sizeof(Torus));
+}
+
+void deserialize(CompressedTrlwe& t, std::istream& is) {
+    constexpr size_t maxExpandedBytes = 64 * 1024 * 1024;
+    try {
+        int k{}, N{};
+        readPOD(is, k);
+        readPOD(is, N);
+        if (!is) {
+            throw std::runtime_error("Truncated compressed TRLWE header");
+        }
+        if (k <= 0 || N <= 0 || (N & (N - 1)) != 0 ||
+            static_cast<size_t>(N) > maxExpandedBytes / sizeof(Torus)) {
+            throw std::runtime_error("Invalid compressed TRLWE dimensions");
+        }
+        const size_t polyBytes = static_cast<size_t>(N) * sizeof(Torus);
+        if (static_cast<size_t>(k) + 1 > maxExpandedBytes / (polyBytes + sizeof(TorusPolynomial))) {
+            throw std::runtime_error("Compressed TRLWE exceeds the expanded size limit");
+        }
+        ChaCha20Seed seed;
+        if (!is.read(reinterpret_cast<char*>(seed.data()), seed.size())) {
+            throw std::runtime_error("Truncated compressed TRLWE seed");
+        }
+        CompressedTrlwe result(k, N);
+        result.seed = seed;
+        if (!is.read(reinterpret_cast<char*>(result.b.coeffs.data()), polyBytes)) {
+            throw std::runtime_error("Truncated compressed TRLWE body");
+        }
+        t = std::move(result);
+    } catch (const std::ios_base::failure&) {
+        throw std::runtime_error("Failed to read compressed TRLWE");
+    }
 }
 
 // Serialize TrlweDft

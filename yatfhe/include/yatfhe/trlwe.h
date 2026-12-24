@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ntt_hexl.h"
+#include "yatfhe/csprng.h"
 #include "yatfhe/tlwe.h"
 #include "yatfhe/yatfhe_parameters.h"
 #include "yatfhe/torus.h"
@@ -57,6 +58,24 @@ struct Trlwe {
             b(TorusPolynomial(N, valB)),
             N(N),
             k(k) {};
+};
+
+// Seeded representation of a fresh secret-key ciphertext.
+struct CompressedTrlwe {
+    TorusPolynomial b;
+    ChaCha20Seed seed{};
+    int N{};
+    int k{};
+
+    CompressedTrlwe() = default;
+
+    explicit CompressedTrlwe(const YatfheParameters& p) : CompressedTrlwe(p.k, p.N) {}
+
+    CompressedTrlwe(const int k, const int N) : b(N), N(N), k(k) {}
+
+    size_t payloadSizeBytes() const {
+        return seed.size() + static_cast<size_t>(N) * sizeof(Torus);
+    }
 };
 
 struct Trlwe8 {
@@ -512,6 +531,12 @@ void symEncTrlweSingleSampleNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey
 void symEncTrlweSingleSampleNttSimple(TrlweDft& trlweDft, const TrlweKey& key, Torus mu, int pos);
 
 void symEncTrlweMultiSample(Trlwe& trlwe, const TrlweKey& key, const std::vector<Torus>& mu);
+
+void symEncTrlweSingleSampleCompressed(CompressedTrlwe& trlwe, const TrlweKey& key, Torus mu, int pos);
+
+void symEncTrlweMultiSampleCompressed(CompressedTrlwe& trlwe, const TrlweKey& key, const std::vector<Torus>& mu);
+
+void decompressTrlwe(Trlwe& output, const CompressedTrlwe& input);
 
 void symEncTrlweMultiSampleNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey& key, const std::vector<Torus>& mu);
 

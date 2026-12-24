@@ -11,10 +11,40 @@
 #include "yautil/multi_threading.h"
 #include "yautil/tool.h"
 
+#include <stdexcept>
+#include <utility>
+
 using namespace std;
 using namespace NttHexl;
 
 namespace {
+    void expandTrlweMask(Trlwe& trlwe, const ChaCha20Seed& seed) {
+        if (TORUS_Q <= 0) {
+            throw std::logic_error("TRLWE torus modulus is not initialized");
+        }
+        const auto q = static_cast<uint64_t>(TORUS_Q);
+        uint64_t mask = q - 1;
+        for (int shift = 1; shift < 64; shift *= 2) {
+            mask |= mask >> shift;
+        }
+        const bool twoWords = mask > UINT32_MAX;
+        ChaCha20Rng maskRng(seed);
+        for (auto& poly : trlwe.a) {
+            for (auto& coeff : poly.coeffs) {
+                uint64_t sample;
+                do {
+                    // Each attempt consumes a fixed number of words, low word first.
+                    sample = maskRng();
+                    if (twoWords) {
+                        sample |= static_cast<uint64_t>(maskRng()) << 32;
+                    }
+                    sample &= mask;
+                } while (sample >= q);
+                coeff = static_cast<Torus>(static_cast<int64_t>(sample) + TORUS_MIN);
+            }
+        }
+    }
+
     void initTrlweSingleSample(Trlwe& trlwe, const Torus mu, const int pos, double sigma) {
         initCoeffsWithTUniformNoiseSingleSample(trlwe.b.coeffs, mu, pos, sigma, TORUS_Q);
         for (auto i = 0 ; i < trlwe.k; i++) {
@@ -51,6 +81,16 @@ namespace {
         for (auto i = 0; i < trlwe.k; i++) {
             multTorusPolynomialAcc(trlwe.b, trlwe.a[i], key.s[i]);
         }
+    }
+
+    void compressFreshTrlwe(CompressedTrlwe& output, Trlwe& trlwe, const TrlweKey& key) {
+        const auto seed = drawChaCha20Seed();
+        expandTrlweMask(trlwe, seed);
+        symEncTrlwe(trlwe, key);
+        output.b = std::move(trlwe.b);
+        output.seed = seed;
+        output.N = trlwe.N;
+        output.k = trlwe.k;
     }
 
     void symEncTrlweNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey& key) {
@@ -98,6 +138,28 @@ void symEncTrlweSingleSampleNttSimple(TrlweDft& trlweDft, const TrlweKey& key, c
 void symEncTrlweMultiSample(Trlwe& trlwe, const TrlweKey& key, const vector<Torus>& mu) {
     initTrlweMultiSample(trlwe, mu, key.errorB);
     symEncTrlwe(trlwe, key);
+}
+
+void symEncTrlweSingleSampleCompressed(CompressedTrlwe& trlwe, const TrlweKey& key, const Torus mu, const int pos) {
+    Trlwe fresh(key.k, key.N);
+    initCoeffsWithTUniformNoiseSingleSample(fresh.b.coeffs, mu, pos, key.errorB, TORUS_Q);
+    compressFreshTrlwe(trlwe, fresh, key);
+}
+
+void symEncTrlweMultiSampleCompressed(CompressedTrlwe& trlwe, const TrlweKey& key, const vector<Torus>& mu) {
+    if (mu.size() < static_cast<size_t>(key.N)) {
+        throw std::invalid_argument("TRLWE message has fewer than N coefficients");
+    }
+    Trlwe fresh(key.k, key.N);
+    initCoeffsWithTUniformNoiseMultiSample(fresh.b.coeffs, mu, key.errorB, TORUS_Q);
+    compressFreshTrlwe(trlwe, fresh, key);
+}
+
+void decompressTrlwe(Trlwe& output, const CompressedTrlwe& input) {
+    Trlwe expanded(input.k, input.N);
+    expandTrlweMask(expanded, input.seed);
+    expanded.b = input.b;
+    output = std::move(expanded);
 }
 
 void symEncTrlweMultiSampleNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey& key, const vector<Torus>& mu) {

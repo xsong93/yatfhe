@@ -27,6 +27,10 @@ void serialize(const Trlwe& t, std::ostream& os);
 
 void deserialize(Trlwe& t, std::istream& is);
 
+void serialize(const CompressedTrlwe& t, std::ostream& os);
+
+void deserialize(CompressedTrlwe& t, std::istream& is);
+
 void deserialize(TorusPolynomial& p, std::istream& is);
 
 void serialize(const TrlweDft& t, std::ostream& os);
