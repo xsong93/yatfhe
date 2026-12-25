@@ -115,4 +115,14 @@ private:
     bool stop;
 };
 
+// Waits for every task, then rethrows the first exception, so that no task outlives the data it refers to.
+inline void joinAll(std::vector<std::future<void>>& futures) {
+    for (auto& f : futures) {
+        f.wait();
+    }
+    for (auto& f : futures) {
+        f.get();
+    }
+}
+
 #endif //YATFHE_MULTI_THREADING_H

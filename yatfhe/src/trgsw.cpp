@@ -33,20 +33,28 @@ void encryptTrgswMP(TrgswMP& trgswMP, const Integer mu, const TrgswKey& trgswKey
     }
 }
 
-void encryptTrgswMPNtt(TrgswMPDft& trgswMPDft, const Integer mu, const TrgswKey& trgswKey, const int pos, const YatfheParameters& param) {
-    TorusPolynomial muPoly{param.N};
-    NttPolynomial myPolyNtt{param.N};
-    for (size_t lvl = 0; lvl < trgswMPDft.l; lvl++) {
-        auto decomposedMu = static_cast<Torus>(mu) << (param.torusBits - (lvl + 1) * param.radixBits);
-        muPoly.coeffs[pos] = decomposedMu;
-        applyNtt(myPolyNtt, muPoly);
-        symEncTrlweMultiSampleSimple(trgswMPDft.cPrime[lvl], trgswKey.trlweKey, muPoly.coeffs);
+namespace {
+    // Encrypts one gadget level of the message and stores its transform.
+    void encryptTrgswMPLevelNtt(TrgswMPDft& trgswMPDft, Trlwe& scratch, const size_t lvl, const TorusPolynomial& muPoly, const TrgswKey& trgswKey) {
+        symEncTrlweMultiSampleNtt(scratch, trgswMPDft.cPrime[lvl], trgswKey.trlweKey, muPoly.coeffs);
         if (!trgswMPDft.isHalf) {
-            for (size_t k = 0; k < param.k; k++) {
-                symEncTrlweSingleSampleNttSimple(trgswMPDft.c[lvl][k], trgswKey.trlweKey, 0, 0);
-                addNttPolynomial(trgswMPDft.c[lvl][k].a[k], trgswMPDft.c[lvl][k].a[k], myPolyNtt);
+            for (auto k = 0; k < scratch.k; k++) {
+                auto& row = trgswMPDft.c[lvl][k];
+                symEncTrlweSingleSampleNtt(scratch, row, trgswKey.trlweKey, 0, 0);
+                // Add the message modulo the torus modulus.
+                addTorusPolynomial(scratch.a[k], scratch.a[k], muPoly);
+                applyNtt(row.a[k], scratch.a[k]);
             }
         }
+    }
+}
+
+void encryptTrgswMPNtt(TrgswMPDft& trgswMPDft, const Integer mu, const TrgswKey& trgswKey, const int pos, const YatfheParameters& param) {
+    TorusPolynomial muPoly{param.N};
+    Trlwe scratch{param.k, param.N};
+    for (size_t lvl = 0; lvl < trgswMPDft.l; lvl++) {
+        muPoly.coeffs[pos] = static_cast<Torus>(mu) << (param.torusBits - (lvl + 1) * param.radixBits);
+        encryptTrgswMPLevelNtt(trgswMPDft, scratch, lvl, muPoly, trgswKey);
     }
 }
 
@@ -68,19 +76,12 @@ void encryptTrgswMPMulti(TrgswMP& trgswMP, const vector<Integer>& mus, const Trg
 
 void encryptTrgswMPMultiNtt(TrgswMPDft& trgswMPDft, const vector<Integer>& mus, const TrgswKey& trgswKey, const YatfheParameters& param) {
     TorusPolynomial muPoly{param.N};
-    NttPolynomial myPolyNtt{param.N};
+    Trlwe scratch{param.k, param.N};
     for (auto lvl = 0; lvl < trgswMPDft.l; lvl++) {
         for (int j = 0; j < mus.size(); j++) {
             muPoly.coeffs[j] = static_cast<Torus>(mus[j]) << (param.torusBits - (lvl + 1) * param.radixBits);
         }
-        applyNtt(myPolyNtt, muPoly);
-        symEncTrlweMultiSampleSimple(trgswMPDft.cPrime[lvl], trgswKey.trlweKey, muPoly.coeffs);
-        if (!trgswMPDft.isHalf) {
-            for (auto k = 0; k < param.k; k++) {
-                symEncTrlweSingleSampleNttSimple(trgswMPDft.c[lvl][k], trgswKey.trlweKey, 0, 0);
-                addNttPolynomial(trgswMPDft.c[lvl][k].a[k], trgswMPDft.c[lvl][k].a[k], myPolyNtt);
-            }
-        }
+        encryptTrgswMPLevelNtt(trgswMPDft, scratch, lvl, muPoly, trgswKey);
     }
 }
 

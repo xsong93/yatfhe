@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <random>
+#include <type_traits>
 #include "yatfhe/torus.h"
 #include "yatfhe/csprng.h"
 
@@ -80,9 +81,17 @@ int64_t barrettReduceT32(int64_t in);
 int64_t montgomoryReduceT32(int64_t in);
 
 
+// Unsigned arithmetic wraps, signed overflow is undefined.
+using UnsignedTorus = std::make_unsigned_t<Torus>;
+
+// in * sign for sign = 1 or -1
+inline Torus applySign(const Torus in, const int sign) {
+    return static_cast<Torus>(static_cast<UnsignedTorus>(in) * static_cast<UnsignedTorus>(sign));
+}
+
 inline Torus subTorus(const int64_t q, const Torus in1, const Torus in2) {
     if (sizeof(Torus) == 4 && q == Q_32) {
-        return in1 - in2;
+        return static_cast<Torus>(static_cast<UnsignedTorus>(in1) - static_cast<UnsignedTorus>(in2));
     }
     auto tmp = static_cast<int64_t>(in1) - static_cast<int64_t>(in2);
     return static_cast<Torus>(longModP(tmp, q));
@@ -95,8 +104,6 @@ int64_t modInverse(int64_t a, int64_t p);
 double torus32ToDouble(Torus in);
 
 void initCoeffsViaUniformDistribution(std::vector<Torus>& coeffs, Torus min, Torus max);
-
-void initNttCoeffsViaUniformDistribution(std::vector<NttType>& coeffs, NttType min, NttType max);
 
 void initCoeffsWithTUniformNoiseSingleSample(vector<Torus>& coeffs, Torus msg, int pos, double sigma, int64_t torusQ);
 
@@ -138,7 +145,7 @@ void setCoeffsValue(vector<T> coeffs, T val) {
 template<typename... TorusArgs>
 std::common_type_t<TorusArgs...> addTorus(int64_t q, TorusArgs... inputs) {
     if (sizeof(Torus) == 4 && q == Q_32) {
-        return (inputs + ...);
+        return static_cast<std::common_type_t<TorusArgs...>>((static_cast<UnsignedTorus>(inputs) + ...));
     }
     int64_t tmp = (static_cast<int64_t>(inputs) + ...);
 //    if (tmp > TORUS_MAX) {

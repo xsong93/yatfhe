@@ -187,7 +187,7 @@ void rotateTorusPolynomial(TorusPolynomial& out, const int a, const TorusPolynom
     validateRotator(aTrue, isWrap, a, N);
     Torus tmp = 0;
     for (auto i = 0; i < N; i++) {
-        tmp = (i < aTrue) ? (-input.coeffs[i - aTrue + N] * isWrap) : (input.coeffs[i - aTrue] * isWrap);
+        tmp = (i < aTrue) ? applySign(input.coeffs[i - aTrue + N], -isWrap) : applySign(input.coeffs[i - aTrue], isWrap);
         out.coeffs[i] = static_cast<Torus>(longModP(tmp, TORUS_Q));
     }
 }
@@ -217,21 +217,21 @@ void rotateTorusPolynomialMinusOne(TorusPolynomial& out, const int a, const Toru
     if (TORUS_IS_POW2) {
         const int shift = TORUS_SHIFT;
         for (auto i = 0; i < aTrue; i++) {
-            const Torus tmp = -input.coeffs[i - aTrue + N] * isWrap;
+            const Torus tmp = applySign(input.coeffs[i - aTrue + N], -isWrap);
             out.coeffs[i] = subTorusPow2(shift, tmp, input.coeffs[i]);
         }
         for (auto i = aTrue; i < N; i++) {
-            const Torus tmp = input.coeffs[i - aTrue] * isWrap;
+            const Torus tmp = applySign(input.coeffs[i - aTrue], isWrap);
             out.coeffs[i] = subTorusPow2(shift, tmp, input.coeffs[i]);
         }
     } else {
         const int64_t q = TORUS_Q;
         for (auto i = 0; i < aTrue; i++) {
-            const Torus tmp = -input.coeffs[i - aTrue + N] * isWrap;
+            const Torus tmp = applySign(input.coeffs[i - aTrue + N], -isWrap);
             out.coeffs[i] = subTorus(q, tmp, input.coeffs[i]);
         }
         for (auto i = aTrue; i < N; i++) {
-            const Torus tmp = input.coeffs[i - aTrue] * isWrap;
+            const Torus tmp = applySign(input.coeffs[i - aTrue], isWrap);
             out.coeffs[i] = subTorus(q, tmp, input.coeffs[i]);
         }
     }

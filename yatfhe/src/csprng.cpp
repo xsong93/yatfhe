@@ -46,12 +46,18 @@ namespace {
     // no /dev/urandom fd exhaustion issues), falling back to std::random_device elsewhere.
     void fillFromOsEntropy(uint32_t *words, size_t count) {
     #if defined(__linux__)
+        auto* bytes = reinterpret_cast<unsigned char*>(words);
+        const size_t size = count * sizeof(uint32_t);
         size_t filled = 0;
-        while (filled < count) {
-            ssize_t n = getrandom(words + filled, (count - filled) * sizeof(uint32_t), 0);
-            if (n > 0) {
-                filled += static_cast<size_t>(n) / sizeof(uint32_t);
+        while (filled < size) {
+            const auto n = getrandom(bytes + filled, size - filled, 0);
+            if (n < 0 && errno == EINTR) {
+                continue;
             }
+            if (n <= 0) {
+                throw std::runtime_error("Failed to read OS entropy");
+            }
+            filled += static_cast<size_t>(n);
         }
     #else
         std::random_device rd;

@@ -43,12 +43,13 @@ void ThreadPool::initThreadPool() {
 }
 
 void TaskGroup::finish(std::exception_ptr error) {
-    if (error) {
-        std::lock_guard<std::mutex> lock(mutex);
-        if (!firstError) firstError = error;
+    // Hold the lock from the decrement to the notification.
+    // Otherwise, the waiter could see zero, return and destroy the group while this thread still uses it.
+    std::lock_guard<std::mutex> lock(mutex);
+    if (error && !firstError) {
+        firstError = error;
     }
     if (remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-        std::lock_guard<std::mutex> lock(mutex);
         condition.notify_all();
     }
 }

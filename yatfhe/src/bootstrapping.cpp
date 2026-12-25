@@ -120,7 +120,7 @@ void genBootstrappingKeyWWL24(BootstrappingKeyWWL24& bsk, TrgswKey& trgswKey, co
             }
         }));
     }
-    for (auto& f : futures) f.wait();
+    joinAll(futures);
     symEncTrlevWithKeyNtt(bsk.s2Dft, trgswKey.trlweKey, trgswKey.trlweKey.s, true, param);
 #endif
 }
@@ -142,7 +142,7 @@ void genBootstrappingKeyWWL24Alt(BootstrappingKeyWWL24Alt& bsk, TrgswKey& trgswK
             }
         }));
     }
-    for (auto& f : futures) f.wait();
+    joinAll(futures);
     symEncTrlevWithKeyNtt(bsk.s2Dft, trgswKey.trlweKey, trgswKey.trlweKey.s, true, param);
 #endif
 }
@@ -170,7 +170,7 @@ void genBootstrappingKeyMP(BootstrappingKeyMP& bsk, TrgswKey& trgswKey, const Tl
 #endif
         }));
     }
-    for (auto& f : futures) f.wait();
+    joinAll(futures);
 }
 
 void genBootstrappingKeyMPOpt(BootstrappingKeyMPOpt& bsk, TrgswKey& trgswKey, const TlweKey& tlweKey, const TorusPolynomial& v, const YatfheParameters& param) {
@@ -220,7 +220,7 @@ void genBootstrappingKeyMPOpt(BootstrappingKeyMPOpt& bsk, TrgswKey& trgswKey, co
 #endif
         }));
     }
-    for (auto& f : futures) f.wait();
+    joinAll(futures);
 }
 
 void genBootstrappingKeyMPLazy(BootstrappingKeyMPLazy& bsk, TrgswKey& trgswKey, const TlweKey& tlweKey,
@@ -262,7 +262,7 @@ void genBootstrappingKeyMPLazy(BootstrappingKeyMPLazy& bsk, TrgswKey& trgswKey, 
             }
         }));
     }
-    for (auto& f : futures) f.wait();
+    joinAll(futures);
 #endif
 }
 
@@ -314,7 +314,7 @@ void genBootstrappingKeyMPLazyPipe(BootstrappingKeyMPLazyPipe& bsk, const TrgswK
             }
         }));
     }
-    for (auto& f : futures) f.wait();
+    joinAll(futures);
     symEncTrlevWithKeyNtt(bsk.s2Dft, trgswKey.trlweKey, trgswKey.trlweKey.s, true, param);
 #endif
 }
@@ -333,7 +333,7 @@ void genBootstrappingKeyMPLazyPipeAlt(BootstrappingKeyMPLazyPipeAlt& bsk, const 
             encryptTrgswMP(bsk.bskPrime[i], tlweKey.s[i], trgswKey, 0, param);
         }));
     }
-    for (auto& f : futures) f.wait();
+    joinAll(futures);
     symEncTrlevWithKeyNtt(bsk.s2Dft, trgswKey.trlweKey, trgswKey.trlweKey.s, true, param);
 #endif
 }
@@ -436,7 +436,7 @@ void genBootstrappingKeyApproxCrt(BootstrappingKeyCRT& bskCRT, TrgswKey& trgswKe
             }
         }));
     }
-    for (auto& f : futures) f.wait();
+    joinAll(futures);
 }
 
 void decompBootstrappingKeyMcrt(BootstrappingKeyCRT& bskCRT, const BootstrappingKey& bsk, const YatfheParameters& param) {

@@ -89,6 +89,7 @@ namespace NttNative64 {
         mpz_set_ui(modu, MODU);
         mpz_powm(res, base, exp, modu);
         RES = mpz_get_ui(res);
+        mpz_clears(base, exp, modu, res, NULL);
         return RES;
     }
 
@@ -99,6 +100,7 @@ namespace NttNative64 {
         mpz_set_ui(modu, MOD);
         mpz_invert(inv, a, modu);
         Ntt64 res = mpz_get_ui(inv);
+        mpz_clears(a, inv, modu, NULL);
         return res;
     }
 
@@ -144,7 +146,9 @@ namespace NttNative64 {
         mpz_set_ui(P, MOD);
         mpz_mul(TEMP, A, B);
         mpz_mod(TEMP, TEMP, P);
-        return Ntt64(mpz_get_ui(TEMP));
+        const auto res = Ntt64(mpz_get_ui(TEMP));
+        mpz_clears(A, B, TEMP, P, NULL);
+        return res;
     }
 
 // debug

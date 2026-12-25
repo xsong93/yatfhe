@@ -3,6 +3,7 @@
 //
 #include <cassert>
 #include <limits>
+#include <stdexcept>
 
 #include "yautil/initializer.h"
 #include "yatfhe/ntt14.h"
@@ -48,6 +49,9 @@ void calGadgetVectorZ(YatfheParameters& param) {
 }
 
 void initYatfhe(YatfheParameters& param) {
+    if (param.lApprox < 1 || param.lApprox > param.l) {
+        throw std::invalid_argument("Need 1 <= lApprox <= l");
+    }
     TORUS_Q = param.q;
     LWE_Q = param.qLwe;
     MESSAGE_P = param.torusBase;

@@ -333,6 +333,39 @@ TEST(RGSWMP, ENC_DEC) {
     printBanner("RGSWMP.ENC_DEC");
 }
 
+// Every key row must be the transform of a sample modulo the torus modulus.
+// A row sampled modulo the larger NTT prime has less security.
+TEST(RGSWMP, ROWS_ARE_REDUCED) {
+    YatfheParameters param {};
+    param.setRadixBits(8);
+    param.l = 4;
+    param.lApprox = 3;
+    initYatfhe(param);
+
+    TrgswKey trgswKey {param};
+    genTrlweKey(trgswKey.trlweKey);
+    TrgswMPDft trgswDft {param, param.lApprox};
+    encryptTrgswMPNtt(trgswDft, 1, trgswKey, 0, param);
+
+    auto isReduced = [&param](const NttPolynomial& row) {
+        TorusPolynomial reduced {param.N};
+        NttPolynomial transformed {param.N};
+        NttHexl::applyIntt(reduced, row);
+        NttHexl::applyNtt(transformed, reduced);
+        return transformed.coeffs == row.coeffs;
+    };
+    for (auto lvl = 0; lvl < trgswDft.l; lvl++) {
+        EXPECT_TRUE(isReduced(trgswDft.cPrime[lvl].b));
+        for (auto i = 0; i < param.k; i++) {
+            EXPECT_TRUE(isReduced(trgswDft.cPrime[lvl].a[i]));
+            EXPECT_TRUE(isReduced(trgswDft.c[lvl][i].b));
+            for (auto j = 0; j < param.k; j++) {
+                EXPECT_TRUE(isReduced(trgswDft.c[lvl][i].a[j]));
+            }
+        }
+    }
+}
+
 TEST(RGSWMP, MULT_NAIVE) {
     YatfheParameters param {};
     param.torusBase = 8;

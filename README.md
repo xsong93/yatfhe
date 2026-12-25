@@ -19,7 +19,7 @@ See [`benchmark_run/README.md`](benchmark_run/README.md) for benchmarks running 
 
 ## Dependencies
 
-- **CMake** (>= 3.10)
+- **CMake** (>= 3.13)
 - **C++17** compatible compiler
 - **GMP** (GNU Multiple Precision Arithmetic Library)
   - Please refer to https://gmplib.org/ for the installation instructions on your system.

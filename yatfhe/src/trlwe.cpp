@@ -52,29 +52,11 @@ namespace {
         }
     }
 
-    void initTrlweSingleSampleSimple(TrlweDft& trlweDft, const Torus mu, const int pos, double sigma) {
-        TorusPolynomial bTmp{trlweDft.b.N};
-        initCoeffsWithTUniformNoiseSingleSample(bTmp.coeffs, mu, pos, sigma, TORUS_Q);
-        applyNtt(trlweDft.b, bTmp);
-        for (auto i = 0 ; i < trlweDft.k; i++) {
-            initNttCoeffsViaUniformDistribution(trlweDft.a[i].coeffs, NTT_MIN, NTT_MAX);
-        }
-    }
-
     void initTrlweMultiSample(Trlwe& trlwe, const vector<Torus>& mu, double sigma) {
        initCoeffsWithTUniformNoiseMultiSample(trlwe.b.coeffs, mu, sigma, TORUS_Q);
        for (auto i = 0 ; i < trlwe.k; i++) {
            initCoeffsViaUniformDistribution(trlwe.a[i].coeffs, TORUS_MIN, TORUS_MAX);
        }
-    }
-
-    void initTrlweMultiSampleSimple(TrlweDft& trlweDft, const vector<Torus>& mu, double sigma) {
-        TorusPolynomial bTmp{trlweDft.b.N};
-        initCoeffsWithTUniformNoiseMultiSample(bTmp.coeffs, mu, sigma, TORUS_Q);
-        applyNtt(trlweDft.b, bTmp);
-        for (auto i = 0 ; i < trlweDft.k; i++) {
-            initNttCoeffsViaUniformDistribution(trlweDft.a[i].coeffs, NTT_MIN, NTT_MAX);
-        }
     }
 
     void symEncTrlwe(Trlwe& trlwe, const TrlweKey& key) {
@@ -83,27 +65,27 @@ namespace {
         }
     }
 
-    void symEncTrlweNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey& key) {
+    void maskTrlweViaNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey& key) {
         applyNttForAB(trlweDft, trlwe);
         calModularInnerProductNtt(trlweDft.b, trlweDft.a, key.sDft);
         applyIntt(trlwe.b, trlweDft.b);
+    }
+
+    void symEncTrlweNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey& key) {
+        maskTrlweViaNtt(trlwe, trlweDft, key);
+        applyNtt(trlweDft.b, trlwe.b);
     }
 
     void compressFreshTrlwe(CompressedTrlwe& output, Trlwe& trlwe, const TrlweKey& key) {
         const auto seed = drawChaCha20Seed();
         expandTrlweMask(trlwe, seed);
         TrlweDft trlweDft(trlwe.k, trlwe.N);
-        symEncTrlweNtt(trlwe, trlweDft, key);
+        maskTrlweViaNtt(trlwe, trlweDft, key);
         output.b = std::move(trlwe.b);
         output.seed = seed;
         output.N = trlwe.N;
         output.k = trlwe.k;
     }
-
-    void symEncTrlweNttSimple(TrlweDft& trlweDft, const TrlweKey& key) {
-        calModularInnerProductNtt(trlweDft.b, trlweDft.a, key.sDft);
-    }
-
 
 }
 
@@ -132,8 +114,8 @@ void symEncTrlweSingleSampleNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey
 }
 
 void symEncTrlweSingleSampleNttSimple(TrlweDft& trlweDft, const TrlweKey& key, const Torus mu, const int pos) {
-    initTrlweSingleSampleSimple(trlweDft, mu, pos, key.errorB);
-    symEncTrlweNttSimple(trlweDft, key);
+    Trlwe scratch(key.k, key.N);
+    symEncTrlweSingleSampleNtt(scratch, trlweDft, key, mu, pos);
 }
 
 void symEncTrlweMultiSample(Trlwe& trlwe, const TrlweKey& key, const vector<Torus>& mu) {
@@ -169,8 +151,8 @@ void symEncTrlweMultiSampleNtt(Trlwe& trlwe, TrlweDft& trlweDft, const TrlweKey&
 }
 
 void symEncTrlweMultiSampleSimple(TrlweDft& trlweDft, const TrlweKey& key, const vector<Torus>& mu) {
-    initTrlweMultiSampleSimple(trlweDft, mu, key.errorB);
-    symEncTrlweNttSimple(trlweDft, key);
+    Trlwe scratch(key.k, key.N);
+    symEncTrlweMultiSampleNtt(scratch, trlweDft, key, mu);
 }
 
 void symDecTrlweToDouble(DoublePolynomial& output, const Trlwe& trlwe, const TrlweKey& key, const int torusBase) {
@@ -306,7 +288,7 @@ void extractTlweFromTrlwe(Tlwe& out, const Trlwe& in, const int index) {
     const auto N = in.b.N;
     for (auto i = 0; i < in.k; i++) {
         for (auto j = 0; j < N; j++) {
-            out.a[i * N + j] = modSwitchFromTorusGeneral(j <= index ? in.a[i].coeffs[index - j] : -in.a[i].coeffs[N + index - j], LWE_Q, TORUS_Q);
+            out.a[i * N + j] = modSwitchFromTorusGeneral(j <= index ? in.a[i].coeffs[index - j] : applySign(in.a[i].coeffs[N + index - j], -1), LWE_Q, TORUS_Q);
         }
     }
     out.b = modSwitchFromTorusGeneral(in.b.coeffs[index], LWE_Q, TORUS_Q);

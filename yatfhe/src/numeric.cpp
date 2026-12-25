@@ -226,12 +226,6 @@ void initCoeffsViaUniformDistribution(std::vector<Torus>& coeffs, const Torus mi
     }
 }
 
-void initNttCoeffsViaUniformDistribution(std::vector<NttType>& coeffs, const NttType min, const NttType max) {
-    for (auto& coeff : coeffs) {
-        coeff = uniformNttDistrib(min, max)(rng);
-    }
-}
-
 void initCoeffsWithTUniformNoiseSingleSample(std::vector<Torus>& coeffs, const Torus msg, const int pos,
                                              const double sigma, const int64_t torusQ) {
     for (auto i = 0; i < coeffs.size(); i++) {
