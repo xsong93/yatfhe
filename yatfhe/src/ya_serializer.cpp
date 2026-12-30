@@ -122,6 +122,9 @@ namespace {
             Key result;
             int count{};
             readPOD(is, count);
+            if (!is || count <= 0) {
+                throw std::runtime_error("Invalid compressed key count");
+            }
             read(result, count);
             key = std::move(result);
         } catch (const std::ios_base::failure&) {
@@ -155,13 +158,25 @@ void deserialize(CompressedBootstrappingKeyMP& key, std::istream& is) {
         readPOD(is, result.level);
         readPOD(is, half);
         readPOD(is, signs);
+        if (!is || half > 1 || signs != result.signs || result.group <= 0 || result.group >= 31 ||
+            result.k <= 0 || result.level <= 0 || result.level > 8 * sizeof(Torus) ||
+            result.N <= 0 || (result.N & (result.N - 1)) != 0) {
+            throw std::runtime_error("Invalid compressed bootstrapping key header");
+        }
         result.isHalf = half;
-
+        const size_t polyBytes = static_cast<size_t>(result.N) * sizeof(NttType) + sizeof(NttPolynomial);
+        const size_t polys = static_cast<size_t>(result.k) + 1;
+        if (polys > maxRowBytes / polyBytes || result.rowsPerIndex() > maxKeyBytes / polyBytes / polys / count) {
+            throw std::runtime_error("Compressed bootstrapping key exceeds the expanded size limit");
+        }
         for (int i = 0; i < count; ++i) {
             auto& rows = result.rows.emplace_back();
             for (size_t j = 0; j < result.rowsPerIndex(); ++j) {
                 auto& row = rows.emplace_back();
                 deserialize(row, is);
+                if (row.k != result.k || row.N != result.N) {
+                    throw std::runtime_error("Inconsistent compressed bootstrapping row");
+                }
             }
         }
     });
@@ -181,10 +196,20 @@ void deserialize(CompressedTlweKeySwitchingKey& key, std::istream& is) {
     readCompressedKey(key, is, [&](CompressedTlweKeySwitchingKey& result, const int count) {
         readPOD(is, result.nTargetKey);
         readPOD(is, result.level);
-
+        if (!is || result.nTargetKey <= 0 || result.level <= 0 || result.level > 8 * sizeof(LweTorus)) {
+            throw std::runtime_error("Invalid compressed key switching header");
+        }
+        const size_t bytes = sizeof(Tlwe) + static_cast<size_t>(result.nTargetKey) * sizeof(LweTorus);
+        if (bytes > maxRowBytes || result.level > maxKeyBytes / bytes / count) {
+            throw std::runtime_error("Compressed key switching key exceeds the expanded size limit");
+        }
         for (int i = 0; i < count; ++i) {
             auto& row = result.rows.emplace_back();
             row.bodies.resize(result.level);
+            if (!is.read(reinterpret_cast<char*>(row.seed.data()), row.seed.size()) ||
+                !is.read(reinterpret_cast<char*>(row.bodies.data()), result.level * sizeof(LweTorus))) {
+                throw std::runtime_error("Truncated compressed key switching row");
+            }
         }
     });
 }
