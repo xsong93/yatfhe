@@ -22,25 +22,10 @@ namespace {
         if (TORUS_Q <= 0) {
             throw std::logic_error("TRLWE torus modulus is not initialized");
         }
-        const auto q = static_cast<uint64_t>(TORUS_Q);
-        uint64_t mask = q - 1;
-        for (int shift = 1; shift < 64; shift *= 2) {
-            mask |= mask >> shift;
-        }
-        const bool twoWords = mask > UINT32_MAX;
-        ChaCha20Rng maskRng(seed);
+        UniformMask sample(seed, TORUS_Q, TORUS_MIN);
         for (auto& poly : trlwe.a) {
             for (auto& coeff : poly.coeffs) {
-                uint64_t sample;
-                do {
-                    // Each attempt consumes a fixed number of words, low word first.
-                    sample = maskRng();
-                    if (twoWords) {
-                        sample |= static_cast<uint64_t>(maskRng()) << 32;
-                    }
-                    sample &= mask;
-                } while (sample >= q);
-                coeff = static_cast<Torus>(static_cast<int64_t>(sample) + TORUS_MIN);
+                coeff = static_cast<Torus>(sample());
             }
         }
     }

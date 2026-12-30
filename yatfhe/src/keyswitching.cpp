@@ -8,6 +8,61 @@
 #include "yatfhe/trgsw.h"
 #include "yatfhe/keyswitching.h"
 
+#include "yautil/multi_threading.h"
+#include <stdexcept>
+
+void genCompressedTlweKeySwitchingKey(CompressedTlweKeySwitchingKey& ksk, const TrlweKey& currKey, const TlweKey& targetKey, const YatfheParameters& param) {
+    TlweKey inKey{param.k * param.N};
+    convertTrlweKeyToTlweKey(inKey, currKey);
+    CompressedTlweKeySwitchingKey result;
+    result.nTargetKey = param.n;
+    result.level = param.ksLevel;
+    result.rows.resize(inKey.n);
+    const auto generate = [&](const int i) {
+        auto& row = result.rows[i];
+        row.seed = drawChaCha20Seed();
+        row.bodies.resize(param.ksLevel);
+        UniformMask sample(row.seed, LWE_Q, LWE_MIN);
+        vector<Torus> sOverB(param.ksLevel);
+        // Shift the magnitude so a negative ternary coefficient never undergoes a signed left shift.
+        const auto secret = inKey.s[i];
+        decomposeOverBKS(sOverB, std::abs(secret), param);
+        for (int j = 0; j < param.ksLevel; ++j) {
+            int64_t dot = 0;
+            for (const auto coeff : targetKey.s) {
+                dot += sample() * coeff;
+                if (LWE_Q > Q_32) {
+                    dot = longModP(dot, LWE_Q);
+                }
+            }
+            const auto message = secret < 0 ? applySign(sOverB[j], -1) : sOverB[j];
+            const auto noisy = addTUniformNoise(message, targetKey.errorB, LWE_Q);
+            row.bodies[j] = static_cast<LweTorus>(longModP(dot + noisy, LWE_Q));
+        }
+    };
+    TaskGroup tasks;
+    ThreadPool::instance().run(tasks, inKey.n, generate);
+    tasks.wait();
+    ksk = std::move(result);
+}
+
+void decompressTlweKeySwitchingKey(TlweKeySwitchingKey& output, const CompressedTlweKeySwitchingKey& input) {
+    const auto expand = [&](const int i) {
+        const auto& row = input.rows[i];
+        UniformMask sample(row.seed, LWE_Q, LWE_MIN);
+        for (int j = 0; j < input.level; ++j) {
+            auto& ct = output.decomposedKsk[i][j];
+            for (auto& coeff : ct.a) {
+                coeff = static_cast<LweTorus>(sample());
+            }
+            ct.b = row.bodies[j];
+        }
+    };
+    TaskGroup tasks;
+    ThreadPool::instance().run(tasks, output.nCurrKey, expand);
+    tasks.wait();
+}
+
 /**
  * The key switching key is a LWE encryption of decomposed current secret key under target secret key.
  * ksk = ksk[i,j] <- TLWE_s'(s_i * B^-j), where i in [0, j*N), j in [0, ks_level)

@@ -1,4 +1,5 @@
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -226,4 +227,179 @@ TEST_F(TRLWE_COMPRESSION, SERIALIZATION) {
     invalidDimensions(std::numeric_limits<int>::max(), 4);
     EXPECT_EQ(packed.seed, restored.seed);
     EXPECT_EQ(packed.b.coeffs, restored.b.coeffs);
+}
+
+namespace {
+    template<typename Key>
+    Key roundTripKey(const Key& key) {
+        std::stringstream stream;
+        serialize(key, stream);
+        const auto bytes = stream.str();
+        Key restored;
+        deserialize(restored, stream);
+        EXPECT_EQ(restored.payloadSizeBytes(), key.payloadSizeBytes());
+        for (const size_t size : {size_t{0}, bytes.size() / 2, bytes.size() - 1}) {
+            std::istringstream truncated(bytes.substr(0, size));
+            EXPECT_THROW(deserialize(restored, truncated), std::runtime_error);
+        }
+        std::istringstream throwing(bytes.substr(0, bytes.size() - 1));
+        throwing.exceptions(std::ios::failbit | std::ios::badbit);
+        EXPECT_THROW(deserialize(restored, throwing), std::runtime_error);
+        for (const int count : {0, -1, std::numeric_limits<int>::max()}) {
+            std::stringstream invalid;
+            writePOD(invalid, count);
+            invalid << bytes.substr(sizeof(int));
+            EXPECT_THROW(deserialize(restored, invalid), std::runtime_error);
+        }
+        return restored;
+    }
+
+    void checkRow(const TrlweDft& row, const TrlweDft& again, const TrlweKey& key, const Torus g, const int j) {
+        EXPECT_EQ(row.b.coeffs, again.b.coeffs);
+        for (int i = 0; i < key.k; ++i) {
+            EXPECT_EQ(row.a[i].coeffs, again.a[i].coeffs);
+        }
+        TorusPolynomial phase(key.N);
+        symDecTrlweWoRoundingNtt(phase, row, key);
+        // The 56-bit NTT can wrap, as in the fresh ciphertext checks above.
+        const int64_t bound = (int64_t{1} << key.errorB) + (sizeof(Torus) == 4 ? 0 : 4);
+        for (int x = 0; x < key.N; ++x) {
+            const int64_t expected = j < 0 ? (x == 0 ? g : 0) : -static_cast<int64_t>(g) * key.s[j].coeffs[x];
+            const auto error = longModP(phase.coeffs[x] - expected, TORUS_Q);
+            ASSERT_LE(std::abs(error), bound) << x;
+        }
+    }
+}
+
+TEST(EVAL_KEY_COMPRESSION, BOOTSTRAPPING) {
+    for (const int k : {1, 2}) {
+        for (const bool half : {false, true}) {
+            YatfheParameters param;
+            param.n = 8;
+            param.N = 1024;
+            param.k = k;
+            param.group = k;
+            param.lApprox = 3;
+            initYatfhe(param);
+            TlweKey tlwe{param};
+            TrgswKey trgsw{param};
+            genTlweKey(tlwe);
+            genTrlweKey(trgsw.trlweKey);
+            tlwe.s[0] = 0;
+            tlwe.s[1] = 1;
+#ifdef TERNARY
+            tlwe.s[2] = -1;
+#endif
+            const int level = param.lApprox;
+            CompressedBootstrappingKeyMP packed;
+            genCompressedBootstrappingKeyMP(packed, trgsw, tlwe, param, level, half);
+            BootstrappingKeyMP expanded{param, level, half}, again{param, level, half};
+            decompressBootstrappingKeyMP(expanded, packed);
+            decompressBootstrappingKeyMP(again, roundTripKey(packed));
+            const size_t count = expanded.n * expanded.bskDft[0].size() * level * (half ? 1 : k + 1);
+            EXPECT_EQ(packed.payloadSizeBytes(), count * (32 + param.N * sizeof(Torus)));
+            std::set<ChaCha20Seed> seeds;
+            for (int i = 0; i < expanded.n; ++i) {
+                SCOPED_TRACE(i);
+                for (const auto& row : packed.rows[i]) {
+                    EXPECT_TRUE(seeds.insert(row.seed).second);
+                }
+                for (size_t sign = 0; sign < expanded.bskDft[i].size(); ++sign) {
+                    const auto& gsw = expanded.bskDft[i][sign];
+                    const auto& other = again.bskDft[i][sign];
+                    const bool bit = i < tlwe.n && tlwe.s[i] == (sign == 0 ? 1 : -1);
+                    IntPolynomial decoded(param.N);
+                    decryptTrgswMPNtt(decoded, gsw, param, trgsw, false);
+                    EXPECT_EQ(decoded.coeffs[0], bit);
+                    if (!half) {
+                        decryptTrgswMPNtt(decoded, gsw, param, trgsw, true);
+                        for (int x = 0; x < param.N; ++x) {
+                            ASSERT_EQ(decoded.coeffs[x], -bit * trgsw.trlweKey.s[0].coeffs[x]);
+                        }
+                    }
+                    for (int lvl = 0; lvl < level; ++lvl) {
+                        const auto g = static_cast<Torus>(bit) << (param.torusBits - (lvl + 1) * param.radixBits);
+                        checkRow(gsw.cPrime[lvl], other.cPrime[lvl], trgsw.trlweKey, g, -1);
+                        for (int j = 0; !half && j < k; ++j) {
+                            checkRow(gsw.c[lvl][j], other.c[lvl][j], trgsw.trlweKey, g, j);
+                        }
+                    }
+                }
+            }
+            EXPECT_EQ(seeds.size(), count);
+        }
+    }
+}
+
+TEST(EVAL_KEY_COMPRESSION, KEY_SWITCHING) {
+    YatfheParameters param;
+    param.n = 17;
+    param.N = 1024;
+    param.k = 2;
+    param.lweNoiseB = 5;
+    initYatfhe(param);
+    TlweKey tlwe{param};
+    TrlweKey trlwe{param};
+    genTlweKey(tlwe);
+    genTrlweKey(trlwe);
+    CompressedTlweKeySwitchingKey packed;
+    genCompressedTlweKeySwitchingKey(packed, trlwe, tlwe, param);
+    TlweKeySwitchingKey expanded{param}, again{param};
+    decompressTlweKeySwitchingKey(expanded, packed);
+    decompressTlweKeySwitchingKey(again, roundTripKey(packed));
+    EXPECT_EQ(packed.payloadSizeBytes(), param.k * param.N * (32 + param.ksLevel * sizeof(LweTorus)));
+    std::set<ChaCha20Seed> seeds;
+    for (int i = 0; i < expanded.nCurrKey; ++i) {
+        EXPECT_TRUE(seeds.insert(packed.rows[i].seed).second);
+        UniformMask sample(packed.rows[i].seed, LWE_Q, LWE_MIN);
+        const auto secret = trlwe.s[i / param.N].coeffs[i % param.N];
+        for (int j = 0; j < param.ksLevel; ++j) {
+            const auto& ct = expanded.decomposedKsk[i][j];
+            const auto& other = again.decomposedKsk[i][j];
+            EXPECT_EQ(ct.a, other.a);
+            EXPECT_EQ(ct.b, other.b);
+            int64_t phase = ct.b;
+            for (int x = 0; x < tlwe.n; ++x) {
+                ASSERT_EQ(ct.a[x], sample());
+                phase -= static_cast<int64_t>(ct.a[x]) * tlwe.s[x];
+            }
+            const int shift = param.ksWidthBits - (j + 1) * param.ksRadixBits;
+            const auto error = longModP(phase - secret * (int64_t{1} << shift), LWE_Q);
+            ASSERT_LE(std::abs(error), int64_t{1} << tlwe.errorB) << i << ", " << j;
+        }
+    }
+}
+
+TEST(EVAL_KEY_COMPRESSION, PROGRAMMABLE_BOOTSTRAP) {
+    YatfheParameters param;
+    param.n = 32;
+    param.torusBase = 8;
+    param.setRadixBits(8);
+    param.l = 4;
+    param.lApprox = 3;
+    initYatfhe(param);
+    TlweKey tlwe{param};
+    TrgswKey trgsw{param};
+    genTlweKey(tlwe);
+    genTrlweKey(trgsw.trlweKey);
+    CompressedBootstrappingKeyMP packedBsk;
+    CompressedTlweKeySwitchingKey packedKsk;
+    genCompressedBootstrappingKeyMP(packedBsk, trgsw, tlwe, param, param.lApprox);
+    genCompressedTlweKeySwitchingKey(packedKsk, trgsw.trlweKey, tlwe, param);
+    BootstrappingKeyMP bsk{param, param.lApprox};
+    TlweKeySwitchingKey ksk{param};
+    decompressBootstrappingKeyMP(bsk, packedBsk);
+    decompressTlweKeySwitchingKey(ksk, packedKsk);
+
+    TorusPolynomial v{param.N};
+    generateTestPolynomial(v, param.torusBase, 2 * param.N);
+    for (auto& coeff : v.coeffs) {
+        coeff = -coeff;
+    }
+    for (const int message : {-2, 0, 1, 3}) {
+        Tlwe in{param.n}, out{param.n};
+        symEncTlwe(in, modSwitchToTorusGeneral(message, param.torusBase, LWE_Q), tlwe);
+        functionalBootstrappingMPNtt(out, in, bsk, ksk, v, param);
+        EXPECT_EQ(symDecTlweToInt(out, tlwe, param.torusBase), -message);
+    }
 }

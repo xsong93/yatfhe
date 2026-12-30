@@ -30,6 +30,25 @@ struct TlweKeySwitchingKey {
             decomposedKsk(nCurr, vector<Tlwe>(l, Tlwe(nTarget))) {};
 };
 
+struct CompressedTlweKeySwitchingKey {
+    struct Row {
+        ChaCha20Seed seed{};
+        vector<LweTorus> bodies;
+    };
+
+    vector<Row> rows;
+    int nTargetKey{};
+    int level{};
+
+    size_t payloadSizeBytes() const {
+        return rows.size() * (sizeof(ChaCha20Seed) + static_cast<size_t>(level) * sizeof(LweTorus));
+    }
+};
+
+void genCompressedTlweKeySwitchingKey(CompressedTlweKeySwitchingKey& ksk, const TrlweKey& currKey, const TlweKey& targetKey, const YatfheParameters& param);
+
+void decompressTlweKeySwitchingKey(TlweKeySwitchingKey& output, const CompressedTlweKeySwitchingKey& input);
+
 struct PrivateKeySwitchingKey {
     vector<Trlev> trlevs;
     Trlev one;

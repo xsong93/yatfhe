@@ -10,6 +10,9 @@
 #include "yatfhe/key_patterns.h"
 #include "yautil/multi_threading.h"
 
+#include <climits>
+#include <stdexcept>
+
 using namespace NttHexl;
 
 namespace {
@@ -171,6 +174,76 @@ void genBootstrappingKeyMP(BootstrappingKeyMP& bsk, TrgswKey& trgswKey, const Tl
         }));
     }
     joinAll(futures);
+}
+
+void genCompressedBootstrappingKeyMP(CompressedBootstrappingKeyMP& bsk, const TrgswKey& trgswKey, const TlweKey& tlweKey, const YatfheParameters& param, const int level, const bool half) {
+    const auto& key = trgswKey.trlweKey;
+    const int group = param.group;
+    const int64_t count = group == 1 ? param.n : (param.n / group) * (int64_t{1} << group);
+    CompressedBootstrappingKeyMP result;
+    result.group = group;
+    result.k = key.k;
+    result.N = key.N;
+    result.level = level;
+    result.isHalf = half;
+    result.rows.resize(count);
+    const auto generate = [&](const int i) {
+        auto& rows = result.rows[i];
+        rows.resize(result.rowsPerIndex());
+        const auto secret = i < tlweKey.n ? tlweKey.s[i] : 0;
+        vector<Torus> message(key.N);
+        size_t index = 0;
+        for (int sign = 0; sign < result.signs; ++sign) {
+            const bool bit = secret == (sign == 0 ? 1 : -1);
+            for (int lvl = 0; lvl < level; ++lvl) {
+                const int shift = param.torusBits - (lvl + 1) * param.radixBits;
+                const auto g = static_cast<Torus>(static_cast<UnsignedInteger>(bit) << shift);
+                symEncTrlweSingleSampleCompressed(rows[index++], key, g, 0);
+                // Moving the gadget term out of mask j subtracts g*s_j from the body.
+                for (int j = 0; !half && j < key.k; ++j) {
+                    for (int x = 0; x < key.N; ++x) {
+                        message[x] = static_cast<Torus>(longModP(-static_cast<int64_t>(g) * key.s[j].coeffs[x], TORUS_Q));
+                    }
+                    symEncTrlweMultiSampleCompressed(rows[index++], key, message);
+                }
+            }
+        }
+    };
+    TaskGroup tasks;
+    ThreadPool::instance().run(tasks, static_cast<int>(count), generate);
+    tasks.wait();
+    bsk = std::move(result);
+}
+
+void decompressBootstrappingKeyMP(BootstrappingKeyMP& output, const CompressedBootstrappingKeyMP& input) {
+    const auto expand = [&](const int i) {
+        const auto& rows = input.rows[i];
+        size_t index = 0;
+        Trlwe scratch;
+        const auto transform = [&](TrlweDft& target) {
+            const auto& row = rows[index++];
+            decompressTrlwe(scratch, row);
+            applyNttForAB(target, scratch);
+        };
+        for (auto& g : output.bskDft[i]) {
+#ifdef TERNARY
+            // The ternary constructor allocates full rows even for a half key.
+            if (input.isHalf && !g.isHalf) {
+                g.c.clear();
+                g.isHalf = true;
+            }
+#endif
+            for (int lvl = 0; lvl < g.l; ++lvl) {
+                transform(g.cPrime[lvl]);
+                for (int j = 0; !g.isHalf && j < g.k; ++j) {
+                    transform(g.c[lvl][j]);
+                }
+            }
+        }
+    };
+    TaskGroup tasks;
+    ThreadPool::instance().run(tasks, output.n, expand);
+    tasks.wait();
 }
 
 void genBootstrappingKeyMPOpt(BootstrappingKeyMPOpt& bsk, TrgswKey& trgswKey, const TlweKey& tlweKey, const TorusPolynomial& v, const YatfheParameters& param) {

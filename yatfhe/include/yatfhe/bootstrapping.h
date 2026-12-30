@@ -113,6 +113,34 @@ struct BootstrappingKeyMP {
     }
 };
 
+struct CompressedBootstrappingKeyMP {
+    // Per input index, then sign, level, and cPrime followed by the k c rows.
+    vector<vector<CompressedTrlwe>> rows;
+    int group{};
+    int k{};
+    int N{};
+    int level{};
+    bool isHalf{};
+
+#ifdef TERNARY
+    static constexpr int signs = 2;
+#else
+    static constexpr int signs = 1;
+#endif
+
+    size_t rowsPerIndex() const {
+        return static_cast<size_t>(signs) * level * (isHalf ? 1 : static_cast<size_t>(k) + 1);
+    }
+
+    size_t payloadSizeBytes() const {
+        return rows.size() * rowsPerIndex() * (sizeof(ChaCha20Seed) + static_cast<size_t>(N) * sizeof(Torus));
+    }
+};
+
+void genCompressedBootstrappingKeyMP(CompressedBootstrappingKeyMP& bsk, const TrgswKey& trgswKey, const TlweKey& tlweKey, const YatfheParameters& param, int level, bool half = false);
+
+void decompressBootstrappingKeyMP(BootstrappingKeyMP& output, const CompressedBootstrappingKeyMP& input);
+
 struct BootstrappingKeyWWL24 {
     vector<TrgswMPDft> bskDft {};
     TrlevDft s2Dft {};

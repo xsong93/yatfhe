@@ -112,6 +112,83 @@ void deserialize(CompressedTrlwe& t, std::istream& is) {
     }
 }
 
+namespace {
+    constexpr size_t maxKeyBytes = uint64_t{4} << 30;
+    constexpr size_t maxRowBytes = 64 * 1024 * 1024;
+
+    template<typename Key, typename Read>
+    void readCompressedKey(Key& key, std::istream& is, const Read& read) {
+        try {
+            Key result;
+            int count{};
+            readPOD(is, count);
+            read(result, count);
+            key = std::move(result);
+        } catch (const std::ios_base::failure&) {
+            throw std::runtime_error("Failed to read compressed key");
+        }
+    }
+}
+
+void serialize(const CompressedBootstrappingKeyMP& key, std::ostream& os) {
+    writePOD(os, static_cast<int>(key.rows.size()));
+    writePOD(os, key.group);
+    writePOD(os, key.k);
+    writePOD(os, key.N);
+    writePOD(os, key.level);
+    writePOD(os, static_cast<uint8_t>(key.isHalf));
+    writePOD(os, key.signs);
+    for (const auto& index : key.rows) {
+        for (const auto& row : index) {
+            serialize(row, os);
+        }
+    }
+}
+
+void deserialize(CompressedBootstrappingKeyMP& key, std::istream& is) {
+    readCompressedKey(key, is, [&](CompressedBootstrappingKeyMP& result, const int count) {
+        uint8_t half{};
+        int signs{};
+        readPOD(is, result.group);
+        readPOD(is, result.k);
+        readPOD(is, result.N);
+        readPOD(is, result.level);
+        readPOD(is, half);
+        readPOD(is, signs);
+        result.isHalf = half;
+
+        for (int i = 0; i < count; ++i) {
+            auto& rows = result.rows.emplace_back();
+            for (size_t j = 0; j < result.rowsPerIndex(); ++j) {
+                auto& row = rows.emplace_back();
+                deserialize(row, is);
+            }
+        }
+    });
+}
+
+void serialize(const CompressedTlweKeySwitchingKey& key, std::ostream& os) {
+    writePOD(os, static_cast<int>(key.rows.size()));
+    writePOD(os, key.nTargetKey);
+    writePOD(os, key.level);
+    for (const auto& row : key.rows) {
+        os.write(reinterpret_cast<const char*>(row.seed.data()), row.seed.size());
+        os.write(reinterpret_cast<const char*>(row.bodies.data()), row.bodies.size() * sizeof(LweTorus));
+    }
+}
+
+void deserialize(CompressedTlweKeySwitchingKey& key, std::istream& is) {
+    readCompressedKey(key, is, [&](CompressedTlweKeySwitchingKey& result, const int count) {
+        readPOD(is, result.nTargetKey);
+        readPOD(is, result.level);
+
+        for (int i = 0; i < count; ++i) {
+            auto& row = result.rows.emplace_back();
+            row.bodies.resize(result.level);
+        }
+    });
+}
+
 // Serialize TrlweDft
 void serialize(const TrlweDft& t, std::ostream& os) {
     writePOD(os, t.k);
